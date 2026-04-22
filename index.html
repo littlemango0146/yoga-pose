@@ -1,0 +1,1245 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>瑜伽挑戰 · 體感闖關</title>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      font-family: "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+      overflow: hidden;
+      background: #000;
+      width: 100vw;
+      height: 100vh;
+      color: #e2e8f0;
+    }
+
+    #video-bg {
+      position: fixed;
+      top: 0; left: 0;
+      width: 100%; height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1);
+      z-index: 0;
+    }
+
+    #game-canvas {
+      position: fixed;
+      top: 0; left: 0;
+      width: 100%; height: 100%;
+      z-index: 1;
+      pointer-events: none;
+    }
+
+    /* ── HUD ── */
+    #hud {
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      z-index: 10;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px 28px;
+      background: linear-gradient(180deg, rgba(0,0,0,0.78) 0%, rgba(0,0,0,0) 100%);
+      pointer-events: none;
+    }
+
+    .hud-block { display: flex; flex-direction: column; align-items: center; gap: 1px; }
+    .hud-label { font-size: 11px; letter-spacing: 2px; text-transform: uppercase; color: rgba(255,255,255,0.45); }
+    .hud-value { font-size: 26px; font-weight: 700; color: #fff; line-height: 1; }
+
+    #hud-pose-name {
+      font-size: 18px; font-weight: 800;
+      background: linear-gradient(135deg, #6ee7b7, #67e8f9);
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+      text-shadow: none;
+      letter-spacing: 1px;
+    }
+
+    #hud-level-badge {
+      background: linear-gradient(135deg, rgba(52,211,153,0.3), rgba(16,185,129,0.25));
+      border: 1px solid rgba(52,211,153,0.5);
+      border-radius: 20px;
+      padding: 4px 14px;
+      font-size: 14px; font-weight: 700;
+      color: #6ee7b7;
+      letter-spacing: 1px;
+      backdrop-filter: blur(8px);
+    }
+
+    #hud-timer {
+      font-size: 32px; font-weight: 700;
+      color: #67e8f9;
+      text-shadow: 0 0 16px rgba(103,232,249,0.8);
+    }
+    #hud-timer.urgent {
+      color: #f87171;
+      text-shadow: 0 0 16px rgba(248,113,113,0.8);
+      animation: timerBlink 0.5s ease infinite alternate;
+    }
+    @keyframes timerBlink { from{opacity:1} to{opacity:0.4} }
+
+    /* ── Hold progress arc (drawn on canvas) ── */
+
+    /* ── Pose reference panel ── */
+    #pose-panel {
+      position: fixed;
+      right: 20px;
+      top: 50%;
+      transform: translateY(-50%);
+      z-index: 10;
+      width: 130px;
+      background: rgba(0,0,0,0.55);
+      border: 1px solid rgba(52,211,153,0.3);
+      border-radius: 18px;
+      backdrop-filter: blur(14px);
+      padding: 14px 10px;
+      text-align: center;
+      pointer-events: none;
+    }
+
+    #pose-panel-title {
+      font-size: 11px; letter-spacing: 2px;
+      color: rgba(255,255,255,0.4);
+      margin-bottom: 8px;
+    }
+
+    #pose-ref-canvas {
+      width: 110px; height: 130px;
+      border-radius: 12px;
+      background: rgba(0,0,0,0.3);
+      display: block;
+      margin: 0 auto 8px;
+    }
+
+    #pose-name-display {
+      font-size: 13px; font-weight: 700;
+      color: #6ee7b7;
+    }
+
+    #pose-hint {
+      font-size: 11px;
+      color: rgba(255,255,255,0.45);
+      margin-top: 4px;
+      line-height: 1.4;
+    }
+
+    /* ── Match score bar ── */
+    #match-bar-wrap {
+      position: fixed;
+      bottom: 28px; left: 50%;
+      transform: translateX(-50%);
+      z-index: 10;
+      width: 320px;
+      pointer-events: none;
+    }
+
+    #match-label {
+      font-size: 12px; letter-spacing: 2px;
+      color: rgba(255,255,255,0.45);
+      text-align: center; margin-bottom: 6px;
+    }
+
+    #match-bar-bg {
+      height: 10px; border-radius: 999px;
+      background: rgba(255,255,255,0.15);
+      overflow: hidden;
+      border: 1px solid rgba(255,255,255,0.12);
+    }
+
+    #match-bar-fill {
+      height: 100%;
+      background: linear-gradient(90deg, #10b981, #34d399);
+      border-radius: 999px;
+      transition: width 0.1s linear, background 0.3s;
+      width: 0%;
+    }
+
+    #match-pct {
+      text-align: center;
+      font-size: 22px; font-weight: 700;
+      color: #34d399;
+      margin-top: 4px;
+      text-shadow: 0 0 10px rgba(52,211,153,0.6);
+    }
+
+    /* ── Flash & feedback ── */
+    #flash-overlay {
+      position: fixed; inset: 0; z-index: 15;
+      pointer-events: none; opacity: 0;
+      transition: opacity 0.12s;
+    }
+
+    #success-popup {
+      position: fixed; top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      z-index: 16; pointer-events: none;
+      font-size: 64px; font-weight: 900;
+      opacity: 0; transition: opacity 0.2s;
+      text-shadow: 0 0 30px rgba(52,211,153,0.9);
+    }
+
+    /* ── Screens ── */
+    .screen {
+      position: fixed; inset: 0; z-index: 20;
+      display: flex; align-items: center; justify-content: center;
+      background: rgba(0,0,0,0.88);
+      transition: opacity 0.4s ease;
+    }
+    .screen.hidden { opacity: 0; pointer-events: none; }
+
+    .glass-card {
+      background: linear-gradient(145deg, rgba(15,23,42,0.92), rgba(15,23,42,0.72));
+      border: 1px solid rgba(52,211,153,0.25);
+      border-radius: 28px;
+      backdrop-filter: blur(24px);
+      box-shadow: 0 32px 80px rgba(0,0,0,0.7), 0 0 60px rgba(52,211,153,0.07),
+                  inset 0 1px 0 rgba(255,255,255,0.07);
+      padding: 44px 52px;
+      text-align: center;
+      max-width: 520px; width: 92vw;
+      color: #e2e8f0;
+    }
+
+    .glass-card h1 {
+      font-size: 40px; font-weight: 900;
+      background: linear-gradient(135deg, #6ee7b7, #67e8f9, #34d399);
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+      margin-bottom: 6px; letter-spacing: 2px;
+    }
+
+    .glass-card .subtitle {
+      font-size: 14px; color: rgba(148,163,184,0.8);
+      margin-bottom: 24px; line-height: 1.7;
+    }
+
+    /* Pose preview grid on start screen */
+    .pose-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+      margin-bottom: 24px;
+    }
+
+    .pose-thumb {
+      border-radius: 12px;
+      background: rgba(0,0,0,0.35);
+      border: 1px solid rgba(52,211,153,0.2);
+      padding: 8px 4px 6px;
+      display: flex; flex-direction: column; align-items: center; gap: 4px;
+    }
+
+    .pose-thumb canvas { width: 60px; height: 72px; display: block; }
+    .pose-thumb-label { font-size: 10px; color: rgba(110,231,183,0.8); letter-spacing: 0.5px; }
+
+    .instructions {
+      background: rgba(255,255,255,0.04);
+      border-radius: 12px; padding: 14px 18px;
+      margin-bottom: 24px; text-align: left;
+    }
+    .instructions li {
+      list-style: none; font-size: 13px;
+      color: rgba(203,213,225,0.85); margin: 7px 0;
+      padding-left: 4px; display: flex; align-items: center; gap: 10px;
+    }
+
+    .btn {
+      display: inline-block; padding: 14px 48px;
+      border-radius: 50px; font-size: 16px; font-weight: 700;
+      letter-spacing: 1px; cursor: pointer; border: none;
+      transition: transform 0.15s, box-shadow 0.15s; color: #fff;
+    }
+    .btn:hover { transform: translateY(-2px); }
+    .btn:active { transform: translateY(0); }
+
+    .btn-start {
+      background: linear-gradient(135deg, #059669, #10b981);
+      box-shadow: 0 8px 32px rgba(16,185,129,0.5);
+    }
+    .btn-start:hover { box-shadow: 0 12px 40px rgba(16,185,129,0.7); }
+
+    .btn-restart {
+      background: linear-gradient(135deg, #3b82f6, #6366f1);
+      box-shadow: 0 8px 32px rgba(99,102,241,0.4);
+    }
+    .btn-restart:hover { box-shadow: 0 12px 40px rgba(99,102,241,0.6); }
+
+    .btn-home {
+      background: linear-gradient(135deg, rgba(255,255,255,0.1), rgba(255,255,255,0.05));
+      border: 1px solid rgba(255,255,255,0.18);
+      font-size: 14px; padding: 10px 28px; margin-top: 8px;
+    }
+
+    /* Level clear */
+    #level-clear-screen .glass-card {
+      border-color: rgba(52,211,153,0.4);
+      box-shadow: 0 32px 80px rgba(0,0,0,0.7), 0 0 80px rgba(52,211,153,0.1);
+    }
+    #level-clear-screen h2 {
+      font-size: 36px; font-weight: 900;
+      background: linear-gradient(135deg, #34d399, #6ee7b7);
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+      margin-bottom: 8px;
+    }
+    #level-clear-screen p { font-size: 15px; color: rgba(167,243,208,0.7); }
+
+    /* Game over */
+    #gameover-screen h2 {
+      font-size: 38px; font-weight: 900;
+      color: #f87171; text-shadow: 0 0 28px rgba(248,113,113,0.6);
+      margin-bottom: 18px;
+    }
+    .go-reached {
+      font-size: 56px; font-weight: 900;
+      background: linear-gradient(135deg, #6ee7b7, #34d399);
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+      line-height: 1; margin-bottom: 4px;
+    }
+    .go-label { font-size: 12px; letter-spacing: 3px; color: rgba(148,163,184,0.6); margin-bottom: 16px; }
+    .go-best { font-size: 14px; color: rgba(203,213,225,0.6); margin-bottom: 28px; }
+    .go-best span { color: #fcd34d; font-weight: 700; }
+
+    /* Ending */
+    #ending-screen .glass-card {
+      border-color: rgba(251,191,36,0.4);
+      box-shadow: 0 32px 80px rgba(0,0,0,0.8), 0 0 100px rgba(251,191,36,0.08);
+    }
+    #ending-screen h2 {
+      font-size: 38px; font-weight: 900;
+      background: linear-gradient(135deg, #fbbf24, #fcd34d);
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+      margin-bottom: 8px;
+    }
+    .ending-stars { font-size: 40px; margin-bottom: 12px; letter-spacing: 4px; }
+    .ending-sub { font-size: 14px; color: rgba(253,230,138,0.7); margin-bottom: 28px; line-height: 1.7; }
+
+    /* Star particles (ending, handled by canvas) */
+  </style>
+</head>
+<body>
+
+<video id="video-bg" autoplay muted playsinline></video>
+<canvas id="game-canvas"></canvas>
+
+<!-- HUD -->
+<div id="hud" style="display:none">
+  <div class="hud-block">
+    <div id="hud-level-badge">第 1 關</div>
+  </div>
+  <div class="hud-block">
+    <div id="hud-pose-name">山式</div>
+    <div style="font-size:11px;color:rgba(255,255,255,0.4);letter-spacing:1px;margin-top:2px">目標姿勢</div>
+  </div>
+  <div class="hud-block">
+    <div class="hud-label">倒計時</div>
+    <div id="hud-timer">20</div>
+  </div>
+</div>
+
+<!-- Pose reference panel -->
+<div id="pose-panel" style="display:none">
+  <div id="pose-panel-title">目標姿勢</div>
+  <canvas id="pose-ref-canvas" width="110" height="130"></canvas>
+  <div id="pose-name-display">山式</div>
+  <div id="pose-hint">雙手自然下垂<br>筆直站立</div>
+</div>
+
+<!-- Match bar -->
+<div id="match-bar-wrap" style="display:none">
+  <div id="match-label">姿勢匹配度</div>
+  <div id="match-bar-bg"><div id="match-bar-fill"></div></div>
+  <div id="match-pct">0%</div>
+</div>
+
+<!-- Flash / success -->
+<div id="flash-overlay"></div>
+<div id="success-popup">✅</div>
+
+<!-- ── Start Screen ── -->
+<div id="start-screen" class="screen">
+  <div class="glass-card">
+    <h1>🧘 瑜伽挑戰</h1>
+    <p class="subtitle">模仿螢幕右側的姿勢示意圖<br>保持姿勢 <strong style="color:#6ee7b7">2 秒</strong>即可過關，共 <strong style="color:#6ee7b7">8 關</strong>！</p>
+
+    <div class="pose-grid" id="start-pose-grid"></div>
+
+    <ul class="instructions">
+      <li data-icon="📏">請退後讓攝像頭看到 <strong>全身</strong>（頭到腳）</li>
+      <li data-icon="🎯">右側面板顯示目標姿勢，底部顯示匹配度</li>
+      <li data-icon="⏱️">匹配度超過 <strong>75%</strong> 並維持 2 秒即算完成</li>
+      <li data-icon="⏰">每關有時間限制，超時即失敗</li>
+    </ul>
+
+    <button class="btn btn-start" onclick="startGame()">🌿 開始挑戰</button>
+    <br><br>
+    <a href="index.html" style="color:rgba(110,231,183,0.55);font-size:13px;text-decoration:none;">← 返回遊戲大廳</a>
+  </div>
+</div>
+
+<!-- ── Level Clear ── -->
+<div id="level-clear-screen" class="screen hidden">
+  <div class="glass-card">
+    <h2 id="lc-title">第 1 關通過！</h2>
+    <p id="lc-sub">準備下一個姿勢…</p>
+  </div>
+</div>
+
+<!-- ── Game Over ── -->
+<div id="gameover-screen" class="screen hidden">
+  <div class="glass-card">
+    <h2>時間到！</h2>
+    <div class="go-reached" id="go-reached">2</div>
+    <div class="go-label">通過關數</div>
+    <div class="go-best">歷史最高：<span id="go-best-val">0</span> 關</div>
+    <button class="btn btn-restart" onclick="restartGame()">🔄 再試一次</button>
+    <br>
+    <button class="btn btn-home" onclick="location.href='index.html'">← 返回大廳</button>
+  </div>
+</div>
+
+<!-- ── Ending ── -->
+<div id="ending-screen" class="screen hidden">
+  <div class="glass-card">
+    <h2>🏆 全關通過！</h2>
+    <div class="ending-stars">⭐⭐⭐</div>
+    <p class="ending-sub" id="ending-sub">你完成了所有瑜伽姿勢挑戰<br>恭喜成為瑜伽達人！</p>
+    <button class="btn btn-restart" onclick="restartGame()">🔄 再挑戰一次</button>
+    <br>
+    <button class="btn btn-home" onclick="location.href='index.html'">← 返回大廳</button>
+  </div>
+</div>
+
+<script>
+// ════════════════════════════════════════════
+// 姿勢資料庫
+// 每個姿勢定義一組「關節角度」規則
+// angles: { joint, min, max }[]
+// joint = 由三個 landmark index 組成的夾角
+// ════════════════════════════════════════════
+
+// MediaPipe Pose landmark indices
+const LM = {
+  NOSE:0, L_EYE:2, R_EYE:5,
+  L_SHOULDER:11, R_SHOULDER:12,
+  L_ELBOW:13, R_ELBOW:14,
+  L_WRIST:15, R_WRIST:16,
+  L_HIP:23, R_HIP:24,
+  L_KNEE:25, R_KNEE:26,
+  L_ANKLE:27, R_ANKLE:28,
+  L_HEEL:29, R_HEEL:30,
+  L_FOOT:31, R_FOOT:32
+};
+
+// angle( A, B, C ) = 以 B 為頂點的夾角（度數）
+function angleDeg(A, B, C) {
+  const v1 = { x: A.x - B.x, y: A.y - B.y };
+  const v2 = { x: C.x - B.x, y: C.y - B.y };
+  const dot = v1.x*v2.x + v1.y*v2.y;
+  const mag = Math.hypot(v1.x, v1.y) * Math.hypot(v2.x, v2.y);
+  if (mag < 1e-6) return 0;
+  return Math.acos(Math.max(-1, Math.min(1, dot / mag))) * 180 / Math.PI;
+}
+
+// 手臂角度（肩膀-肘-手腕）
+// 腿部角度（臀-膝-腳踝）
+// 軀幹角度（肩-臀-膝）
+
+/*
+  姿勢規格（以鏡像正面視角為準）：
+  每條規則：{ a, b, c, min, max, weight }
+    a/b/c = landmark index（b 為頂點）
+    min/max = 允許角度範圍（度）
+    weight = 此規則佔比權重
+*/
+
+const POSES = [
+  {
+    id: 'mountain',
+    name: '山式',
+    emoji: '🏔️',
+    hint: '雙臂放鬆\n筆直站立',
+    timeLimit: 20,
+    holdSecs: 2,
+    threshold: 72,
+    rules: [
+      // 左手臂伸直（肩-肘-腕 ≈ 160~180°）
+      { a:LM.L_SHOULDER, b:LM.L_ELBOW, c:LM.L_WRIST, min:150, max:185, w:1 },
+      { a:LM.R_SHOULDER, b:LM.R_ELBOW, c:LM.R_WRIST, min:150, max:185, w:1 },
+      // 手臂貼身（肘高於臀部）→ 肩-臀-膝接近直線 ≈ 170~185°
+      { a:LM.L_SHOULDER, b:LM.L_HIP, c:LM.L_KNEE, min:165, max:185, w:1.5 },
+      { a:LM.R_SHOULDER, b:LM.R_HIP, c:LM.R_KNEE, min:165, max:185, w:1.5 },
+      // 膝蓋伸直（臀-膝-踝 ≈ 165~185°）
+      { a:LM.L_HIP, b:LM.L_KNEE, c:LM.L_ANKLE, min:165, max:185, w:1.5 },
+      { a:LM.R_HIP, b:LM.R_KNEE, c:LM.R_ANKLE, min:165, max:185, w:1.5 },
+    ],
+    // 繪製示意圖函式（稍後定義）
+    drawFn: 'drawMountain'
+  },
+  {
+    id: 'arms_up',
+    name: '展翅式',
+    emoji: '🦅',
+    hint: '雙臂側平舉\n與肩同高',
+    timeLimit: 22,
+    holdSecs: 2,
+    threshold: 70,
+    rules: [
+      // 手臂側平舉：肩-肘-腕 ≈ 155~185°
+      { a:LM.L_SHOULDER, b:LM.L_ELBOW, c:LM.L_WRIST, min:155, max:185, w:1 },
+      { a:LM.R_SHOULDER, b:LM.R_ELBOW, c:LM.R_WRIST, min:155, max:185, w:1 },
+      // 側平舉需要臀-肩-肘 ≈ 60~105°（手臂遠離身體側）
+      { a:LM.L_HIP, b:LM.L_SHOULDER, c:LM.L_ELBOW, min:55, max:110, w:2 },
+      { a:LM.R_HIP, b:LM.R_SHOULDER, c:LM.R_ELBOW, min:55, max:110, w:2 },
+      // 站直
+      { a:LM.L_HIP, b:LM.L_KNEE, c:LM.L_ANKLE, min:165, max:185, w:1 },
+      { a:LM.R_HIP, b:LM.R_KNEE, c:LM.R_ANKLE, min:165, max:185, w:1 },
+    ],
+    drawFn: 'drawArmsUp'
+  },
+  {
+    id: 'warrior1',
+    name: '勇士一式',
+    emoji: '⚔️',
+    hint: '雙手舉過頭\n前腳弓步',
+    timeLimit: 28,
+    holdSecs: 2,
+    threshold: 65,
+    rules: [
+      // 雙手高舉：肩-肘-腕 伸直
+      { a:LM.L_SHOULDER, b:LM.L_ELBOW, c:LM.L_WRIST, min:155, max:185, w:1 },
+      { a:LM.R_SHOULDER, b:LM.R_ELBOW, c:LM.R_WRIST, min:155, max:185, w:1 },
+      // 手臂向上：臀-肩-肘 需要大角度 ≈ 130~180°
+      { a:LM.L_HIP, b:LM.L_SHOULDER, c:LM.L_ELBOW, min:125, max:182, w:2 },
+      { a:LM.R_HIP, b:LM.R_SHOULDER, c:LM.R_ELBOW, min:125, max:182, w:2 },
+      // 前腳彎曲（其中一膝）：一側臀-膝-踝 ≈ 80~135°
+      { a:LM.L_HIP, b:LM.L_KNEE, c:LM.L_ANKLE, min:75, max:140, w:2.5 },
+    ],
+    drawFn: 'drawWarrior1'
+  },
+  {
+    id: 'tree',
+    name: '樹式',
+    emoji: '🌳',
+    hint: '單腳站立\n雙手合十',
+    timeLimit: 30,
+    holdSecs: 2,
+    threshold: 65,
+    rules: [
+      // 站立腳伸直
+      { a:LM.R_HIP, b:LM.R_KNEE, c:LM.R_ANKLE, min:165, max:185, w:2 },
+      // 抬腿腳膝蓋彎曲
+      { a:LM.L_HIP, b:LM.L_KNEE, c:LM.L_ANKLE, min:40, max:120, w:2.5 },
+      // 手臂合十（手肘高度）：臀-肩-肘 ≈ 50~90°
+      { a:LM.L_HIP, b:LM.L_SHOULDER, c:LM.L_ELBOW, min:45, max:100, w:1.5 },
+      { a:LM.R_HIP, b:LM.R_SHOULDER, c:LM.R_ELBOW, min:45, max:100, w:1.5 },
+      // 手肘彎曲（肩-肘-腕 ≈ 60~110°）
+      { a:LM.L_SHOULDER, b:LM.L_ELBOW, c:LM.L_WRIST, min:55, max:115, w:1 },
+      { a:LM.R_SHOULDER, b:LM.R_ELBOW, c:LM.R_WRIST, min:55, max:115, w:1 },
+    ],
+    drawFn: 'drawTree'
+  },
+  {
+    id: 'warrior2',
+    name: '勇士二式',
+    emoji: '🏹',
+    hint: '雙臂側展\n側弓步',
+    timeLimit: 30,
+    holdSecs: 2,
+    threshold: 65,
+    rules: [
+      // 雙臂側展
+      { a:LM.L_SHOULDER, b:LM.L_ELBOW, c:LM.L_WRIST, min:155, max:185, w:1 },
+      { a:LM.R_SHOULDER, b:LM.R_ELBOW, c:LM.R_WRIST, min:155, max:185, w:1 },
+      { a:LM.L_HIP, b:LM.L_SHOULDER, c:LM.L_ELBOW, min:55, max:110, w:2 },
+      { a:LM.R_HIP, b:LM.R_SHOULDER, c:LM.R_ELBOW, min:55, max:110, w:2 },
+      // 側弓步：一側膝蓋彎曲
+      { a:LM.L_HIP, b:LM.L_KNEE, c:LM.L_ANKLE, min:75, max:140, w:2.5 },
+    ],
+    drawFn: 'drawWarrior2'
+  },
+  {
+    id: 'triangle',
+    name: '三角式',
+    emoji: '🔺',
+    hint: '側彎腰\n一手摸腳踝',
+    timeLimit: 32,
+    holdSecs: 2,
+    threshold: 62,
+    rules: [
+      // 身體側彎：肩-臀-膝 偏斜 ≈ 120~160°（一側）
+      { a:LM.L_SHOULDER, b:LM.L_HIP, c:LM.L_KNEE, min:115, max:165, w:2 },
+      // 下方手臂往下伸（肩-肘-腕 伸直）
+      { a:LM.L_SHOULDER, b:LM.L_ELBOW, c:LM.L_WRIST, min:150, max:185, w:1 },
+      // 上方手臂向上（臀-肩-肘 大角度）
+      { a:LM.R_HIP, b:LM.R_SHOULDER, c:LM.R_ELBOW, min:100, max:175, w:2 },
+      { a:LM.R_SHOULDER, b:LM.R_ELBOW, c:LM.R_WRIST, min:150, max:185, w:1 },
+      // 腿部伸直
+      { a:LM.L_HIP, b:LM.L_KNEE, c:LM.L_ANKLE, min:160, max:185, w:1.5 },
+      { a:LM.R_HIP, b:LM.R_KNEE, c:LM.R_ANKLE, min:160, max:185, w:1.5 },
+    ],
+    drawFn: 'drawTriangle'
+  },
+  {
+    id: 'chair',
+    name: '椅子式',
+    emoji: '🪑',
+    hint: '雙手高舉\n半蹲姿勢',
+    timeLimit: 25,
+    holdSecs: 2,
+    threshold: 68,
+    rules: [
+      // 雙手高舉
+      { a:LM.L_HIP, b:LM.L_SHOULDER, c:LM.L_ELBOW, min:125, max:185, w:2 },
+      { a:LM.R_HIP, b:LM.R_SHOULDER, c:LM.R_ELBOW, min:125, max:185, w:2 },
+      { a:LM.L_SHOULDER, b:LM.L_ELBOW, c:LM.L_WRIST, min:155, max:185, w:1 },
+      { a:LM.R_SHOULDER, b:LM.R_ELBOW, c:LM.R_WRIST, min:155, max:185, w:1 },
+      // 半蹲：膝蓋彎曲 ≈ 90~145°
+      { a:LM.L_HIP, b:LM.L_KNEE, c:LM.L_ANKLE, min:85, max:148, w:2.5 },
+      { a:LM.R_HIP, b:LM.R_KNEE, c:LM.R_ANKLE, min:85, max:148, w:2.5 },
+    ],
+    drawFn: 'drawChair'
+  },
+  {
+    id: 'eagle',
+    name: '鷹式',
+    emoji: '🦅',
+    hint: '雙臂交叉\n單腳微蹲',
+    timeLimit: 35,
+    holdSecs: 2,
+    threshold: 60,
+    rules: [
+      // 雙臂交叉：肩-肘-腕 彎曲
+      { a:LM.L_SHOULDER, b:LM.L_ELBOW, c:LM.L_WRIST, min:60, max:120, w:1.5 },
+      { a:LM.R_SHOULDER, b:LM.R_ELBOW, c:LM.R_WRIST, min:60, max:120, w:1.5 },
+      // 手肘向前：臀-肩-肘 中等角度
+      { a:LM.L_HIP, b:LM.L_SHOULDER, c:LM.L_ELBOW, min:55, max:120, w:1.5 },
+      { a:LM.R_HIP, b:LM.R_SHOULDER, c:LM.R_ELBOW, min:55, max:120, w:1.5 },
+      // 站立腳微蹲
+      { a:LM.R_HIP, b:LM.R_KNEE, c:LM.R_ANKLE, min:130, max:175, w:2 },
+      // 抬腿
+      { a:LM.L_HIP, b:LM.L_KNEE, c:LM.L_ANKLE, min:50, max:130, w:2 },
+    ],
+    drawFn: 'drawEagle'
+  },
+];
+
+// ════════════════════════════════════════════
+// 示意圖繪製函式
+// 在一個 110×130 的 canvas 上用線條勾勒姿勢
+// ════════════════════════════════════════════
+function drawStickFigure(ctx, joints, color = '#34d399') {
+  // joints: { head, lShoulder, rShoulder, lElbow, rElbow, lWrist, rWrist,
+  //           lHip, rHip, lKnee, rKnee, lAnkle, rAnkle }
+  const W = ctx.canvas.width, H = ctx.canvas.height;
+  function p(nx, ny) { return { x: nx * W, y: ny * H }; }
+
+  ctx.clearRect(0, 0, W, H);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2.5;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 6;
+
+  function line(a, b) {
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+  }
+
+  const j = {};
+  for (const [k, [nx, ny]] of Object.entries(joints)) j[k] = p(nx, ny);
+
+  // Head
+  ctx.beginPath();
+  ctx.arc(j.head.x, j.head.y, W * 0.1, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Torso
+  const neck = { x: (j.lShoulder.x + j.rShoulder.x) / 2, y: (j.lShoulder.y + j.rShoulder.y) / 2 };
+  const hip  = { x: (j.lHip.x + j.rHip.x) / 2,         y: (j.lHip.y + j.rHip.y) / 2 };
+  line(neck, j.head);
+  line(j.lShoulder, j.rShoulder);
+  line(neck, hip);
+  line(j.lHip, j.rHip);
+
+  // Arms
+  line(j.lShoulder, j.lElbow); line(j.lElbow, j.lWrist);
+  line(j.rShoulder, j.rElbow); line(j.rElbow, j.rWrist);
+
+  // Legs
+  line(j.lHip, j.lKnee); line(j.lKnee, j.lAnkle);
+  line(j.rHip, j.rKnee); line(j.rKnee, j.rAnkle);
+}
+
+const poseDrawFns = {
+  drawMountain: (ctx) => drawStickFigure(ctx, {
+    head:      [0.50, 0.10],
+    lShoulder: [0.35, 0.25], rShoulder: [0.65, 0.25],
+    lElbow:    [0.30, 0.48], rElbow:    [0.70, 0.48],
+    lWrist:    [0.28, 0.68], rWrist:    [0.72, 0.68],
+    lHip:      [0.38, 0.55], rHip:      [0.62, 0.55],
+    lKnee:     [0.38, 0.74], rKnee:     [0.62, 0.74],
+    lAnkle:    [0.38, 0.93], rAnkle:    [0.62, 0.93],
+  }),
+  drawArmsUp: (ctx) => drawStickFigure(ctx, {
+    head:      [0.50, 0.09],
+    lShoulder: [0.35, 0.24], rShoulder: [0.65, 0.24],
+    lElbow:    [0.17, 0.36], rElbow:    [0.83, 0.36],
+    lWrist:    [0.05, 0.28], rWrist:    [0.95, 0.28],
+    lHip:      [0.38, 0.54], rHip:      [0.62, 0.54],
+    lKnee:     [0.38, 0.74], rKnee:     [0.62, 0.74],
+    lAnkle:    [0.38, 0.93], rAnkle:    [0.62, 0.93],
+  }),
+  drawWarrior1: (ctx) => drawStickFigure(ctx, {
+    head:      [0.50, 0.07],
+    lShoulder: [0.38, 0.22], rShoulder: [0.62, 0.22],
+    lElbow:    [0.36, 0.08], rElbow:    [0.64, 0.08],
+    lWrist:    [0.38, -0.02], rWrist:   [0.62, -0.02],
+    lHip:      [0.40, 0.50], rHip:      [0.60, 0.50],
+    lKnee:     [0.32, 0.68], rKnee:     [0.62, 0.72],
+    lAnkle:    [0.22, 0.85], rAnkle:    [0.64, 0.93],
+  }),
+  drawTree: (ctx) => drawStickFigure(ctx, {
+    head:      [0.50, 0.09],
+    lShoulder: [0.38, 0.24], rShoulder: [0.62, 0.24],
+    lElbow:    [0.38, 0.40], rElbow:    [0.62, 0.40],
+    lWrist:    [0.50, 0.46], rWrist:    [0.50, 0.46],
+    lHip:      [0.40, 0.54], rHip:      [0.60, 0.54],
+    lKnee:     [0.30, 0.60], rKnee:     [0.60, 0.74],
+    lAnkle:    [0.46, 0.62], rAnkle:    [0.60, 0.93],
+  }),
+  drawWarrior2: (ctx) => drawStickFigure(ctx, {
+    head:      [0.50, 0.09],
+    lShoulder: [0.38, 0.24], rShoulder: [0.62, 0.24],
+    lElbow:    [0.18, 0.30], rElbow:    [0.82, 0.30],
+    lWrist:    [0.05, 0.30], rWrist:    [0.95, 0.30],
+    lHip:      [0.38, 0.54], rHip:      [0.62, 0.54],
+    lKnee:     [0.28, 0.70], rKnee:     [0.64, 0.72],
+    lAnkle:    [0.18, 0.90], rAnkle:    [0.66, 0.93],
+  }),
+  drawTriangle: (ctx) => drawStickFigure(ctx, {
+    head:      [0.30, 0.18],
+    lShoulder: [0.28, 0.32], rShoulder: [0.55, 0.22],
+    lElbow:    [0.18, 0.52], rElbow:    [0.70, 0.12],
+    lWrist:    [0.18, 0.72], rWrist:    [0.80, 0.04],
+    lHip:      [0.34, 0.55], rHip:      [0.60, 0.50],
+    lKnee:     [0.34, 0.74], rKnee:     [0.62, 0.74],
+    lAnkle:    [0.34, 0.93], rAnkle:    [0.62, 0.93],
+  }),
+  drawChair: (ctx) => drawStickFigure(ctx, {
+    head:      [0.50, 0.07],
+    lShoulder: [0.38, 0.22], rShoulder: [0.62, 0.22],
+    lElbow:    [0.36, 0.08], rElbow:    [0.64, 0.08],
+    lWrist:    [0.38, -0.02], rWrist:   [0.62, -0.02],
+    lHip:      [0.38, 0.52], rHip:      [0.62, 0.52],
+    lKnee:     [0.35, 0.72], rKnee:     [0.65, 0.72],
+    lAnkle:    [0.33, 0.92], rAnkle:    [0.67, 0.92],
+  }),
+  drawEagle: (ctx) => drawStickFigure(ctx, {
+    head:      [0.50, 0.09],
+    lShoulder: [0.40, 0.24], rShoulder: [0.60, 0.24],
+    lElbow:    [0.44, 0.30], rElbow:    [0.56, 0.30],
+    lWrist:    [0.46, 0.22], rWrist:    [0.54, 0.22],
+    lHip:      [0.40, 0.54], rHip:      [0.60, 0.54],
+    lKnee:     [0.36, 0.71], rKnee:     [0.60, 0.72],
+    lAnkle:    [0.36, 0.62], rAnkle:    [0.62, 0.92],
+  }),
+};
+
+// ════════════════════════════════════════════
+// 姿勢匹配評分
+// ════════════════════════════════════════════
+function scorePose(lms, rules) {
+  let totalW = 0, matchW = 0;
+  for (const r of rules) {
+    const A = lms[r.a], B = lms[r.b], C = lms[r.c];
+    if (!A || !B || !C) continue;
+    const ang = angleDeg(A, B, C);
+    const w = r.w || 1;
+    totalW += w;
+    if (ang >= r.min && ang <= r.max) {
+      matchW += w;
+    } else {
+      // partial credit within 20° grace
+      const dist = Math.min(Math.abs(ang - r.min), Math.abs(ang - r.max));
+      if (dist < 20) matchW += w * (1 - dist / 20) * 0.5;
+    }
+  }
+  return totalW > 0 ? (matchW / totalW) * 100 : 0;
+}
+
+// ════════════════════════════════════════════
+// 全域狀態
+// ════════════════════════════════════════════
+let state = 'IDLE';
+let currentLevelIdx = 0;
+let timeLeft = 20;
+let levelTimer = null;
+let holdTimer = 0;
+let holdRequired = 2;
+let holdThreshold = 72;
+let poseScore = 0;
+let lastPoseLMs = null;
+let gameStartTime = 0;
+
+// Gold particles (ending)
+let goldParticles = [];
+// Hold arc progress
+let holdProgress = 0; // 0~1
+
+const canvas = document.getElementById('game-canvas');
+const ctx = canvas.getContext('2d');
+
+function resizeCanvas() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
+window.addEventListener('resize', resizeCanvas);
+resizeCanvas();
+
+// ════════════════════════════════════════════
+// Web Audio
+// ════════════════════════════════════════════
+let audioCtx = null;
+function getAudio() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  return audioCtx;
+}
+function playTone(freq, endF, type, dur, gain = 0.25) {
+  try {
+    const ac = getAudio();
+    const osc = ac.createOscillator();
+    const g = ac.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, ac.currentTime);
+    if (endF !== freq) osc.frequency.exponentialRampToValueAtTime(endF, ac.currentTime + dur);
+    g.gain.setValueAtTime(gain, ac.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + dur);
+    osc.connect(g); g.connect(ac.destination);
+    osc.start(); osc.stop(ac.currentTime + dur);
+  } catch(e) {}
+}
+function sfxHold()     { playTone(660, 880, 'triangle', 0.15, 0.15); }
+function sfxSuccess()  { [440,550,660,880].forEach((f,i)=>setTimeout(()=>playTone(f,f,'triangle',0.2,0.22),i*80)); }
+function sfxFail()     { playTone(300, 100, 'sawtooth', 0.7, 0.25); }
+function sfxEnding()   { [523,659,784,1047].forEach((f,i)=>setTimeout(()=>playTone(f,f,'triangle',0.35,0.28),i*130)); }
+
+// ════════════════════════════════════════════
+// MediaPipe Pose
+// ════════════════════════════════════════════
+const video = document.getElementById('video-bg');
+let poseResults = null;
+
+const pose = new Pose({
+  locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${f}`
+});
+pose.setOptions({
+  modelComplexity: 1,
+  smoothLandmarks: true,
+  enableSegmentation: false,
+  minDetectionConfidence: 0.6,
+  minTrackingConfidence: 0.5
+});
+pose.onResults(r => { poseResults = r; });
+
+const camera = new Camera(video, {
+  onFrame: async () => { await pose.send({ image: video }); },
+  width: 1280, height: 720
+});
+camera.start();
+
+// ════════════════════════════════════════════
+// 開始畫面：姿勢縮圖
+// ════════════════════════════════════════════
+function initStartGrid() {
+  const grid = document.getElementById('start-pose-grid');
+  grid.innerHTML = '';
+  for (const p of POSES) {
+    const item = document.createElement('div');
+    item.className = 'pose-thumb';
+    const c = document.createElement('canvas');
+    c.width = 60; c.height = 72;
+    item.appendChild(c);
+    const lbl = document.createElement('div');
+    lbl.className = 'pose-thumb-label';
+    lbl.textContent = p.name;
+    item.appendChild(lbl);
+    grid.appendChild(item);
+    // draw
+    const dc = c.getContext('2d');
+    poseDrawFns[p.drawFn](dc);
+  }
+}
+initStartGrid();
+
+// ════════════════════════════════════════════
+// 遊戲控制
+// ════════════════════════════════════════════
+function startGame() {
+  document.getElementById('start-screen').classList.add('hidden');
+  document.getElementById('hud').style.display = 'flex';
+  document.getElementById('pose-panel').style.display = 'block';
+  document.getElementById('match-bar-wrap').style.display = 'block';
+  currentLevelIdx = 0;
+  gameStartTime = Date.now();
+  loadLevel(currentLevelIdx);
+}
+
+function restartGame() {
+  document.getElementById('gameover-screen').classList.add('hidden');
+  document.getElementById('ending-screen').classList.add('hidden');
+  document.getElementById('start-screen').classList.remove('hidden');
+  document.getElementById('hud').style.display = 'none';
+  document.getElementById('pose-panel').style.display = 'none';
+  document.getElementById('match-bar-wrap').style.display = 'none';
+  clearLevelTimer();
+  state = 'IDLE';
+  holdTimer = 0;
+  holdProgress = 0;
+  goldParticles = [];
+}
+
+function loadLevel(idx) {
+  const cfg = POSES[idx];
+  state = 'PLAYING';
+  holdTimer = 0;
+  holdProgress = 0;
+  holdRequired = cfg.holdSecs;
+  holdThreshold = cfg.threshold;
+
+  // Update HUD
+  document.getElementById('hud-level-badge').textContent = `第 ${idx + 1} 關`;
+  document.getElementById('hud-pose-name').textContent = cfg.name;
+
+  // Update pose panel
+  const refCtx = document.getElementById('pose-ref-canvas').getContext('2d');
+  poseDrawFns[cfg.drawFn](refCtx);
+  document.getElementById('pose-name-display').textContent = `${cfg.emoji} ${cfg.name}`;
+  document.getElementById('pose-hint').textContent = cfg.hint.replace(/\\n/g, '\n');
+
+  timeLeft = cfg.timeLimit;
+  updateTimerUI();
+  startLevelTimer();
+}
+
+function startLevelTimer() {
+  clearLevelTimer();
+  levelTimer = setInterval(() => {
+    timeLeft--;
+    updateTimerUI();
+    if (timeLeft <= 0) {
+      clearLevelTimer();
+      triggerGameOver();
+    }
+  }, 1000);
+}
+
+function clearLevelTimer() {
+  if (levelTimer) { clearInterval(levelTimer); levelTimer = null; }
+}
+
+function updateTimerUI() {
+  const el = document.getElementById('hud-timer');
+  el.textContent = timeLeft;
+  el.classList.toggle('urgent', timeLeft <= 8);
+}
+
+function triggerLevelClear() {
+  clearLevelTimer();
+  state = 'LEVEL_CLEAR';
+  sfxSuccess();
+  holdProgress = 0;
+
+  const best = parseInt(localStorage.getItem('yogaBestLevel') || '0');
+  const passed = currentLevelIdx + 1;
+  if (passed > best) localStorage.setItem('yogaBestLevel', passed);
+
+  const lct = document.getElementById('lc-title');
+  const lcs = document.getElementById('lc-sub');
+  lct.textContent = `第 ${passed} 關通過！`;
+
+  if (currentLevelIdx + 1 >= POSES.length) {
+    lcs.textContent = '🎊 全部姿勢完成！';
+    document.getElementById('level-clear-screen').classList.remove('hidden');
+    setTimeout(() => {
+      document.getElementById('level-clear-screen').classList.add('hidden');
+      showEnding();
+    }, 2000);
+  } else {
+    const next = POSES[currentLevelIdx + 1];
+    lcs.textContent = `下一個：${next.emoji} ${next.name}`;
+    document.getElementById('level-clear-screen').classList.remove('hidden');
+    setTimeout(() => {
+      document.getElementById('level-clear-screen').classList.add('hidden');
+      currentLevelIdx++;
+      loadLevel(currentLevelIdx);
+    }, 2200);
+  }
+}
+
+function triggerGameOver() {
+  clearLevelTimer();
+  state = 'GAME_OVER';
+  sfxFail();
+  holdProgress = 0;
+
+  const passed = currentLevelIdx;
+  const best = parseInt(localStorage.getItem('yogaBestLevel') || '0');
+  document.getElementById('go-reached').textContent = passed;
+  document.getElementById('go-best-val').textContent = Math.max(best, passed);
+  if (passed > best) localStorage.setItem('yogaBestLevel', passed);
+
+  setTimeout(() => {
+    document.getElementById('gameover-screen').classList.remove('hidden');
+  }, 500);
+}
+
+function showEnding() {
+  localStorage.setItem('yogaBestLevel', POSES.length.toString());
+  localStorage.setItem('yogaCleared', 'true');
+  state = 'ENDING';
+  sfxEnding();
+  initGoldParticles();
+
+  const elapsed = Math.round((Date.now() - gameStartTime) / 1000);
+  const m = Math.floor(elapsed / 60), s = elapsed % 60;
+  document.getElementById('ending-sub').innerHTML =
+    `你完成了所有瑜伽姿勢挑戰<br>恭喜成為瑜伽達人！<br><span style="color:#fbbf24;font-size:13px">通關用時：${m}:${s.toString().padStart(2,'0')}</span>`;
+  document.getElementById('ending-screen').classList.remove('hidden');
+}
+
+// ════════════════════════════════════════════
+// 粒子（結局金光）
+// ════════════════════════════════════════════
+function initGoldParticles() {
+  goldParticles = Array.from({ length: 70 }, () => {
+    return {
+      x: Math.random() * canvas.width,
+      y: -20 - Math.random() * canvas.height * 0.3,
+      vy: 70 + Math.random() * 100,
+      vx: (Math.random() - 0.5) * 35,
+      size: 3 + Math.random() * 5,
+      color: Math.random() > 0.5 ? '#fbbf24' : '#fcd34d',
+      alpha: 0.6 + Math.random() * 0.4
+    };
+  });
+}
+
+function updateGoldParticles(dt) {
+  for (const p of goldParticles) {
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    if (p.y > canvas.height + 20) {
+      p.y = -20; p.x = Math.random() * canvas.width;
+    }
+  }
+}
+
+function drawGoldParticles() {
+  for (const p of goldParticles) {
+    ctx.save();
+    ctx.globalAlpha = p.alpha;
+    ctx.fillStyle = p.color;
+    ctx.shadowColor = p.color; ctx.shadowBlur = 8;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+// ════════════════════════════════════════════
+// 骨架繪製（相機畫面上疊加）
+// ════════════════════════════════════════════
+const POSE_CONNECTIONS = [
+  [LM.L_SHOULDER, LM.R_SHOULDER],
+  [LM.L_SHOULDER, LM.L_ELBOW], [LM.L_ELBOW, LM.L_WRIST],
+  [LM.R_SHOULDER, LM.R_ELBOW], [LM.R_ELBOW, LM.R_WRIST],
+  [LM.L_SHOULDER, LM.L_HIP], [LM.R_SHOULDER, LM.R_HIP],
+  [LM.L_HIP, LM.R_HIP],
+  [LM.L_HIP, LM.L_KNEE], [LM.L_KNEE, LM.L_ANKLE],
+  [LM.R_HIP, LM.R_KNEE], [LM.R_KNEE, LM.R_ANKLE],
+  [LM.NOSE, LM.L_SHOULDER], [LM.NOSE, LM.R_SHOULDER],
+];
+
+const LANDMARK_DRAW = [
+  LM.NOSE, LM.L_SHOULDER, LM.R_SHOULDER,
+  LM.L_ELBOW, LM.R_ELBOW, LM.L_WRIST, LM.R_WRIST,
+  LM.L_HIP, LM.R_HIP, LM.L_KNEE, LM.R_KNEE,
+  LM.L_ANKLE, LM.R_ANKLE
+];
+
+function drawSkeleton(lms, score) {
+  const W = canvas.width, H = canvas.height;
+  const hue = Math.round(score * 1.2); // 0=red, 120=green
+  const lineColor = `hsl(${hue}, 90%, 55%)`;
+  const dotColor  = `hsl(${hue}, 80%, 70%)`;
+
+  // Connections
+  ctx.save();
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = lineColor;
+  ctx.shadowColor = lineColor;
+  ctx.shadowBlur = 8;
+
+  for (const [i, j] of POSE_CONNECTIONS) {
+    const a = lms[i], b = lms[j];
+    if (!a || !b || a.visibility < 0.3 || b.visibility < 0.3) continue;
+    // mirror x (video is mirrored)
+    ctx.beginPath();
+    ctx.moveTo((1 - a.x) * W, a.y * H);
+    ctx.lineTo((1 - b.x) * W, b.y * H);
+    ctx.stroke();
+  }
+
+  // Joints
+  ctx.shadowBlur = 12;
+  ctx.fillStyle = dotColor;
+  for (const idx of LANDMARK_DRAW) {
+    const l = lms[idx];
+    if (!l || l.visibility < 0.3) continue;
+    ctx.beginPath();
+    ctx.arc((1 - l.x) * W, l.y * H, 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+// ════════════════════════════════════════════
+// 進度圓弧（持位圓弧）
+// ════════════════════════════════════════════
+function drawHoldArc(cx, cy, r, progress, color) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + progress * Math.PI * 2);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 6;
+  ctx.lineCap = 'round';
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 14;
+  ctx.stroke();
+  ctx.restore();
+}
+
+// ════════════════════════════════════════════
+// 匹配度 UI
+// ════════════════════════════════════════════
+function updateMatchUI(score) {
+  const pct = Math.round(score);
+  const fill = document.getElementById('match-bar-fill');
+  const pctEl = document.getElementById('match-pct');
+  fill.style.width = pct + '%';
+  pctEl.textContent = pct + '%';
+  pctEl.style.color = score >= holdThreshold ? '#34d399' : '#94a3b8';
+
+  // Bar color
+  if (score >= holdThreshold) {
+    fill.style.background = 'linear-gradient(90deg, #10b981, #34d399)';
+  } else if (score > 50) {
+    fill.style.background = 'linear-gradient(90deg, #f59e0b, #fbbf24)';
+  } else {
+    fill.style.background = 'linear-gradient(90deg, #ef4444, #f87171)';
+  }
+}
+
+// ════════════════════════════════════════════
+// Flash
+// ════════════════════════════════════════════
+function flashScreen(color) {
+  const el = document.getElementById('flash-overlay');
+  el.style.background = color;
+  el.style.opacity = '1';
+  setTimeout(() => { el.style.opacity = '0'; }, 180);
+}
+
+function showSuccessPopup() {
+  const el = document.getElementById('success-popup');
+  el.style.opacity = '1';
+  el.textContent = '✅ 完成！';
+  setTimeout(() => { el.style.opacity = '0'; }, 900);
+}
+
+// ════════════════════════════════════════════
+// 主循環
+// ════════════════════════════════════════════
+let lastFrameTime = 0;
+
+function gameLoop(ts) {
+  requestAnimationFrame(gameLoop);
+  const dt = Math.min((ts - lastFrameTime) / 1000, 0.06);
+  lastFrameTime = ts;
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  if (state === 'ENDING') {
+    updateGoldParticles(dt);
+    drawGoldParticles();
+    return;
+  }
+
+  if (state !== 'PLAYING') return;
+
+  const cfg = POSES[currentLevelIdx];
+
+  // ── Pose detection ──
+  if (poseResults && poseResults.poseLandmarks) {
+    const lms = poseResults.poseLandmarks;
+    poseScore = scorePose(lms, cfg.rules);
+    lastPoseLMs = lms;
+
+    drawSkeleton(lms, poseScore);
+    updateMatchUI(poseScore);
+
+    // Hold logic
+    if (poseScore >= holdThreshold) {
+      holdTimer += dt;
+      holdProgress = Math.min(1, holdTimer / holdRequired);
+
+      // Pulse sfx every 0.5s
+      if (Math.floor(holdTimer / 0.5) > Math.floor((holdTimer - dt) / 0.5)) {
+        sfxHold();
+      }
+
+      // Draw hold arc near body center
+      const noseLm = lms[LM.NOSE];
+      const hipLm  = lms[LM.L_HIP];
+      if (noseLm && hipLm) {
+        const cx = (1 - (noseLm.x + hipLm.x) / 2) * canvas.width;
+        const cy = (noseLm.y * 0.3 + hipLm.y * 0.7) * canvas.height;
+        drawHoldArc(cx, cy, 48, holdProgress, '#34d399');
+
+        // Countdown text
+        ctx.save();
+        ctx.font = 'bold 22px "Noto Sans TC", sans-serif';
+        ctx.fillStyle = '#fff';
+        ctx.textAlign = 'center';
+        ctx.shadowColor = '#34d399'; ctx.shadowBlur = 12;
+        ctx.fillText(Math.ceil(holdRequired - holdTimer) + 's', cx, cy + 8);
+        ctx.restore();
+      }
+
+      if (holdTimer >= holdRequired) {
+        showSuccessPopup();
+        flashScreen('rgba(52,211,153,0.3)');
+        triggerLevelClear();
+        return;
+      }
+    } else {
+      holdTimer = Math.max(0, holdTimer - dt * 1.5);
+      holdProgress = Math.min(1, holdTimer / holdRequired);
+    }
+
+  } else {
+    updateMatchUI(0);
+    poseScore = 0;
+    holdTimer = Math.max(0, holdTimer - dt * 2);
+    holdProgress = Math.min(1, holdTimer / holdRequired);
+  }
+}
+
+requestAnimationFrame(gameLoop);
+</script>
+</body>
+</html>
